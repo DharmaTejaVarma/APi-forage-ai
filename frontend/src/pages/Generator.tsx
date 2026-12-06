@@ -31,9 +31,24 @@ export const Generator: React.FC = () => {
   const [mode, setMode] = useState<'multi_agent' | 'single'>('multi_agent');
   const [engine, setEngine] = useState<'fast' | 'ollama_3b' | 'ollama'>('fast');
   const [generating, setGenerating] = useState(false);
+  const [endpointsCount, setEndpointsCount] = useState<number | null>(null);
+  const [settingUpMock, setSettingUpMock] = useState(false);
   const [generatedWorkflow, setGeneratedWorkflow] = useState<Workflow | null>(null);
   const [generationTimeMs, setGenerationTimeMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const loadEndpointCount = async () => {
+    try {
+      const eps = await api.getEndpoints();
+      setEndpointsCount(Array.isArray(eps) ? eps.length : 0);
+    } catch {
+      setEndpointsCount(null);
+    }
+  };
+
+  useEffect(() => {
+    loadEndpointCount();
+  }, []);
 
   useEffect(() => {
     if (searchParams.get('demo') === 'true') {
@@ -41,10 +56,7 @@ export const Generator: React.FC = () => {
     }
   }, [searchParams]);
 
-  const handleGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!prompt.trim()) return;
-
+  const runGeneration = async () => {
     setError(null);
     setGenerating(true);
     setGeneratedWorkflow(null);
@@ -64,6 +76,28 @@ export const Generator: React.FC = () => {
       setError(err.message || 'Workflow generation failed.');
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prompt.trim()) return;
+    await runGeneration();
+  };
+
+  const handleQuickConnectMockStore = async (andGenerate = false) => {
+    try {
+      setSettingUpMock(true);
+      setError(null);
+      await api.quickConnectMockStore();
+      await loadEndpointCount();
+      if (andGenerate && prompt.trim()) {
+        await runGeneration();
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to set up Mock Store API.');
+    } finally {
+      setSettingUpMock(false);
     }
   };
 
@@ -225,10 +259,59 @@ export const Generator: React.FC = () => {
           </div>
         </form>
 
+        {endpointsCount === 0 && !error && (
+          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-200">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+              <span>
+                No registered API endpoints found in your account yet. Connect the built-in Mock Store API (or import your own OpenAPI spec in Connections) before generating.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleQuickConnectMockStore(false)}
+                disabled={settingUpMock}
+                className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-medium transition-colors disabled:opacity-50"
+              >
+                {settingUpMock ? 'Connecting...' : 'Quick Connect Mock Store'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/connections')}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium transition-colors"
+              >
+                Connections
+              </button>
+            </div>
+          </div>
+        )}
+
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
-            <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
-            <span>{error}</span>
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-300">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+              <span>{error}</span>
+            </div>
+            {error.toLowerCase().includes('no registered api endpoints') && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleQuickConnectMockStore(true)}
+                  disabled={settingUpMock}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-medium transition-colors disabled:opacity-50"
+                >
+                  {settingUpMock ? 'Setting up & Generating...' : 'Connect Mock Store & Generate'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/connections')}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium transition-colors"
+                >
+                  Add Custom API
+                </button>
+              </div>
+            )}
           </div>
         )}
 

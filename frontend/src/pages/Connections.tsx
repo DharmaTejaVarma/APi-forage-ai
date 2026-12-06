@@ -17,6 +17,7 @@ export const Connections: React.FC = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState<number | null>(null);
   const [importJson, setImportJson] = useState('');
+  const [settingUpMock, setSettingUpMock] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Form state
@@ -115,16 +116,8 @@ export const Connections: React.FC = () => {
 
   const handleSetupMockStore = async () => {
     try {
-      const conn = await api.createConnection({
-        name: 'Extended Mock Store API',
-        base_url: 'http://127.0.0.1:8000/mock/api/v1',
-        auth_type: 'none',
-      });
-      // Fetch extended mock OpenAPI spec via Vite proxy
-      const resp = await fetch('/mock/api/v1/extended-openapi.json');
-      const spec = await resp.json();
-      await api.importOpenAPI(conn.id, spec);
-      await api.embedAllConnection(conn.id);
+      setSettingUpMock(true);
+      await api.quickConnectMockStore();
       setFeedback({
         type: 'success',
         message: 'Extended Mock Store API connected, endpoints imported, and embedded with nomic-embed-text!',
@@ -132,6 +125,8 @@ export const Connections: React.FC = () => {
       loadConnections();
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setSettingUpMock(false);
     }
   };
 
@@ -152,10 +147,11 @@ export const Connections: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             onClick={handleSetupMockStore}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 font-medium border border-slate-700 transition-colors flex items-center gap-1.5"
+            disabled={settingUpMock}
+            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 font-medium border border-slate-700 transition-colors flex items-center gap-1.5 disabled:opacity-50"
           >
             <Cpu className="w-3.5 h-3.5" />
-            Connect Mock Store
+            {settingUpMock ? 'Connecting Mock Store...' : 'Connect Mock Store'}
           </button>
           <button
             onClick={() => setShowAddModal(true)}

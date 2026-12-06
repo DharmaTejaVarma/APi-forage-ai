@@ -78,6 +78,29 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(spec),
     }),
+  quickConnectMockStore: async () => {
+    const specResp = await fetch('/mock/api/v1/extended-openapi.json');
+    if (!specResp.ok) {
+      throw new Error(`Unable to load Mock Store OpenAPI spec (HTTP ${specResp.status})`);
+    }
+    const spec = await specResp.json();
+    const existing = await api.getConnections();
+    const populated = existing.find(
+      (c) => c.base_url.includes('/mock/api/v1') && (c.endpoints_count || 0) >= 8
+    );
+    if (populated) {
+      await api.embedAllConnection(populated.id);
+      return populated;
+    }
+    const conn = await api.createConnection({
+      name: 'Extended Mock Store API',
+      base_url: 'http://127.0.0.1:8000/mock/api/v1',
+      auth_type: 'none',
+    });
+    await api.importOpenAPI(conn.id, spec);
+    await api.embedAllConnection(conn.id);
+    return conn;
+  },
 
   // Endpoints
   getEndpoints: (connectionId?: number) =>
