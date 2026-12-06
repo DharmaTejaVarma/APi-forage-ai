@@ -2,7 +2,7 @@
 APIForge AI Database Module
 Configures SQLite engine with WAL mode, foreign key enforcement, and table initialization.
 """
-from typing import Generator
+from typing import Any, Generator, Optional
 from sqlalchemy import create_engine, text, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
@@ -61,11 +61,68 @@ def check_db_connectivity() -> bool:
         return False
 
 
+def _ensure_mock_store_for_user(db: Session, target_user: Any, parsed: Optional[Any]) -> None:
+    """Create or sync the built-in Mock Store API connection and endpoints for a seeded account."""
+    from app.models import APIConnection, Endpoint
+
+    mock_conn = db.query(APIConnection).filter_by(user_id=target_user.id, name="Mock Store API").first()
+    if not mock_conn:
+        mock_conn = APIConnection(
+            user_id=target_user.id,
+            name="Mock Store API",
+            description="Mock E-Commerce API for testing automated DAG workflows, discounts, customers, notifications, and orders.",
+            base_url="http://127.0.0.1:8000/mock/api/v1",
+            auth_type="none",
+        )
+        db.add(mock_conn)
+        db.commit()
+        db.refresh(mock_conn)
+
+    existing_eps = db.query(Endpoint).filter_by(connection_id=mock_conn.id).all()
+    existing_by_key = {}
+    for ep in existing_eps:
+        if ep.path.startswith("/mock/api/v1"):
+            ep.path = ep.path[len("/mock/api/v1"):] or "/"
+        existing_by_key[(ep.method.upper(), ep.path)] = ep
+
+    if not parsed:
+        return
+
+    missing_eps = []
+    for pe in parsed.endpoints:
+        key = (pe.method.upper(), pe.path)
+        existing_ep = existing_by_key.get(key)
+        if existing_ep:
+            existing_ep.summary = pe.summary or existing_ep.summary
+            existing_ep.description = pe.description or existing_ep.description
+            existing_ep.parameters = pe.parameters or existing_ep.parameters
+            existing_ep.request_body_schema = pe.request_body_schema or existing_ep.request_body_schema
+            existing_ep.response_schema = pe.response_schema or existing_ep.response_schema
+            existing_ep.security = pe.security if pe.security is not None else existing_ep.security
+        else:
+            missing_eps.append(
+                Endpoint(
+                    connection_id=mock_conn.id,
+                    path=pe.path,
+                    method=pe.method,
+                    summary=pe.summary,
+                    description=pe.description,
+                    operation_id=pe.operation_id,
+                    parameters=pe.parameters,
+                    request_body_schema=pe.request_body_schema,
+                    response_schema=pe.response_schema,
+                    security=pe.security,
+                )
+            )
+    if missing_eps:
+        db.add_all(missing_eps)
+
+
 def seed_demo_users() -> None:
     """Seed demo and admin accounts with Mock Store API endpoints if they do not already exist."""
     import json
     from pathlib import Path
-    from app.models import User, APIConnection, Endpoint
+    from app.models import User
     from app.security import get_password_hash
     from app.services.openapi_parser import parse_openapi_spec
 
@@ -95,6 +152,7 @@ def seed_demo_users() -> None:
             )
             db.add(admin_user)
             db.commit()
+            db.refresh(admin_user)
 
         backend_dir = Path(__file__).resolve().parent.parent
         ext_spec_path = backend_dir / "samples" / "extended_mock_openapi.json"
@@ -105,59 +163,8 @@ def seed_demo_users() -> None:
             with open(spec_path, "r", encoding="utf-8") as f:
                 parsed = parse_openapi_spec(json.load(f))
 
-        def _ensure_mock_store_for_user(target_user: User) -> None:
-            mock_conn = db.query(APIConnection).filter_by(user_id=target_user.id, name="Mock Store API").first()
-            if not mock_conn:
-                mock_conn = APIConnection(
-                    user_id=target_user.id,
-                    name="Mock Store API",
-                    description="Mock E-Commerce API for testing automated DAG workflows, discounts, customers, notifications, and orders.",
-                    base_url="http://127.0.0.1:8000/mock/api/v1",
-                    auth_type="none",
-                )
-                db.add(mock_conn)
-                db.commit()
-                db.refresh(mock_conn)
-
-            existing_eps = db.query(Endpoint).filter_by(connection_id=mock_conn.id).all()
-            existing_by_key = {}
-            for ep in existing_eps:
-                if ep.path.startswith("/mock/api/v1"):
-                    ep.path = ep.path[len("/mock/api/v1"):] or "/"
-                existing_by_key[(ep.method.upper(), ep.path)] = ep
-
-            if parsed:
-                missing_eps = []
-                for pe in parsed.endpoints:
-                    key = (pe.method.upper(), pe.path)
-                    existing_ep = existing_by_key.get(key)
-                    if existing_ep:
-                        existing_ep.summary = pe.summary or existing_ep.summary
-                        existing_ep.description = pe.description or existing_ep.description
-                        existing_ep.parameters = pe.parameters or existing_ep.parameters
-                        existing_ep.request_body_schema = pe.request_body_schema or existing_ep.request_body_schema
-                        existing_ep.response_schema = pe.response_schema or existing_ep.response_schema
-                        existing_ep.security = pe.security if pe.security is not None else existing_ep.security
-                    else:
-                        missing_eps.append(
-                            Endpoint(
-                                connection_id=mock_conn.id,
-                                path=pe.path,
-                                method=pe.method,
-                                summary=pe.summary,
-                                description=pe.description,
-                                operation_id=pe.operation_id,
-                                parameters=pe.parameters,
-                                request_body_schema=pe.request_body_schema,
-                                response_schema=pe.response_schema,
-                                security=pe.security,
-                            )
-                        )
-                if missing_eps:
-                    db.add_all(missing_eps)
-
-        _ensure_mock_store_for_user(demo_user)
-        _ensure_mock_store_for_user(admin_user)
+        _ensure_mock_store_for_user(db, demo_user, parsed)
+        _ensure_mock_store_for_user(db, admin_user, parsed)
 
         db.commit()
     except Exception as e:
